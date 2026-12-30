@@ -297,6 +297,39 @@ ContentMenu {
                 }
             }
         }
+
+        StyledText {
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            font.pixelSize: Metrics.fontSize(13)
+            color: Appearance.m3colors.m3onSurfaceVariant
+            text: "Right-click the clock to unlock it, drag it anywhere, then right-click it again (or press Done)."
+        }
+
+        StyledSwitchOption {
+            title: "Right-click to move"
+            description: "Off makes the clock click-through; you can still move it with the button below."
+            prefField: "appearance.background.clock.rightClickToMove"
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Metrics.spacing(8)
+
+            StyledButton {
+                Layout.fillWidth: true
+                icon: "open_with"
+                text: "Move clock"
+                onClicked: Quickshell.execDetached(["nucleus", "ipc", "call", "clock", "move"])
+            }
+            StyledButton {
+                Layout.fillWidth: true
+                icon: "restart_alt"
+                text: "Reset position"
+                secondary: true
+                onClicked: Quickshell.execDetached(["nucleus", "ipc", "call", "clock", "resetPosition"])
+            }
+        }
     }
 
     ContentCard {

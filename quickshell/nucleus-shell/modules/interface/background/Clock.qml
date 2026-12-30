@@ -16,6 +16,11 @@ Scope {
 
     property bool imageFailed: false
 
+    // Same unlock-to-move flow as the desktop widget plugins:
+    // right-click to unlock, drag anywhere, right-click again or press Done to lock.
+    readonly property bool allowMove: Config.runtime.appearance.background.clock.rightClickToMove ?? true
+    property bool moving: false
+
     Variants {
         model: Quickshell.screens
 
@@ -23,18 +28,36 @@ Scope {
             id: clock
 
             required property var modelData
-            property int padding: Config.runtime.appearance.background.clock.edgeSpacing
             property int clockHeight: Config.runtime.appearance.background.clock.isAnalog ? 250 : 160
             property int clockWidth: Config.runtime.appearance.background.clock.isAnalog ? 250 : 360
 
+            function clampPos(x, y) {
+                const px = Number(x), py = Number(y);
+                return {
+                    x: Math.round(Math.max(0, Math.min(clock.width - clockWidth, isFinite(px) ? px : 0))),
+                    y: Math.round(Math.max(0, Math.min(clock.height - clockHeight, isFinite(py) ? py : 0)))
+                };
+            }
+
+            function savePosition() {
+                const p = clampPos(rootContentContainer.x, rootContentContainer.y);
+                Config.updateKey(["appearance", "background", "clock", "xPos"], p.x);
+                Config.updateKey(["appearance", "background", "clock", "yPos"], p.y);
+            }
+
+            function resetPosition() {
+                Config.updateKey(["appearance", "background", "clock", "xPos"], 0);
+                Config.updateKey(["appearance", "background", "clock", "yPos"], 0);
+            }
+
             function setRandomPosition() {
-                const x = Math.floor(Math.random() * (width - clockWidth));
-                const y = Math.floor(Math.random() * (height - clockHeight));
+                const x = Math.floor(Math.random() * Math.max(0, width - clockWidth));
+                const y = Math.floor(Math.random() * Math.max(0, height - clockHeight));
                 animX.to = x;
                 animY.to = y;
                 moveAnim.start();
-                Config.updateKey("appearance.background.clock.xPos", x);
-                Config.updateKey("appearance.background.clock.yPos", y);
+                Config.updateKey(["appearance", "background", "clock", "xPos"], x);
+                Config.updateKey(["appearance", "background", "clock", "yPos"], y);
             }
 
             color: "transparent"
@@ -42,6 +65,22 @@ Scope {
             exclusiveZone: 0
             WlrLayershell.layer: WlrLayer.Bottom
             screen: modelData
+            // Full-screen input only while unlocked; otherwise accept input just on the clock
+            // (or nothing at all when right-click-to-move is off).
+            mask: root.moving ? null : (root.allowMove ? clockInput : noInput)
+
+            Region {
+                id: clockInput
+
+                x: rootContentContainer.x
+                y: rootContentContainer.y
+                width: clockWidth
+                height: clockHeight
+            }
+
+            Region {
+                id: noInput
+            }
 
             ParallelAnimation {
                 id: moveAnim
@@ -73,39 +112,50 @@ Scope {
                 right: true
             }
 
-            margins {
-                top: padding
-                bottom: padding
-                left: padding
-                right: padding
-            }
-
             Item {
                 id: rootContentContainer
-
-                property real releasedX: 0
-                property real releasedY: 0
 
                 height: clockHeight
                 width: clockWidth
                 Component.onCompleted: {
                     Qt.callLater(() => {
-                        x = Config.runtime.appearance.background.clock.xPos;
-                        y = Config.runtime.appearance.background.clock.yPos;
+                        const p = clock.clampPos(
+                            Config.runtime.appearance.background.clock.xPos,
+                            Config.runtime.appearance.background.clock.yPos
+                        );
+                        x = p.x;
+                        y = p.y;
                     });
+                }
+
+                Rectangle {
+                    visible: root.moving
+                    anchors.fill: parent
+                    radius: Metrics.radius("large")
+                    color: "transparent"
+                    border.width: 2
+                    border.color: Appearance.m3colors.m3primary
+                    z: 100
                 }
 
                 MouseArea {
                     id: ma
 
                     anchors.fill: parent
-                    drag.target: rootContentContainer
+                    enabled: root.allowMove || root.moving
+                    acceptedButtons: root.moving ? (Qt.LeftButton | Qt.RightButton) : Qt.RightButton
+                    cursorShape: root.moving ? Qt.SizeAllCursor : Qt.ArrowCursor
+                    drag.target: root.moving ? rootContentContainer : null
                     drag.axis: Drag.XAndYAxis
-                    acceptedButtons: Qt.RightButton
-                    onReleased: {
-                        // (acceptedButtons is right button only, so this is always a drag-release)
-                        Config.updateKey("appearance.background.clock.xPos", rootContentContainer.x);
-                        Config.updateKey("appearance.background.clock.yPos", rootContentContainer.y);
+                    drag.minimumX: 0
+                    drag.maximumX: Math.max(0, clock.width - clockWidth)
+                    drag.minimumY: 0
+                    drag.maximumY: Math.max(0, clock.height - clockHeight)
+
+                    onReleased: clock.savePosition()
+                    onClicked: mouse => {
+                        if (mouse.button === Qt.RightButton)
+                            root.moving = !root.moving;
                     }
                 }
 
@@ -279,12 +329,71 @@ Scope {
                         function changePosition() {
                             clock.setRandomPosition();
                         }
+                        function move() { root.moving = !root.moving }
+                        function resetPosition() { clock.resetPosition() }
 
                         target: "clock"
                     }
 
                 }
 
+            }
+
+            // shown only while moving: hint + Done, follows the clock
+            Rectangle {
+                id: moveBar
+
+                visible: root.moving
+                width: barRow.implicitWidth + 24
+                height: 40
+                radius: 20
+                x: Math.max(0, Math.min(rootContentContainer.x, clock.width - width))
+                y: (rootContentContainer.y + clockHeight + 10 + height < clock.height)
+                    ? rootContentContainer.y + clockHeight + 10
+                    : Math.max(0, rootContentContainer.y - height - 10)
+                color: Appearance.m3colors.m3secondaryContainer
+                border.width: 1
+                border.color: Appearance.m3colors.m3outlineVariant
+
+                RowLayout {
+                    id: barRow
+                    anchors.centerIn: parent
+                    spacing: 10
+
+                    MaterialSymbol {
+                        icon: "open_with"
+                        iconSize: 18
+                        color: Appearance.m3colors.m3onSurface
+                    }
+                    StyledText {
+                        animate: false
+                        text: "Drag to move"
+                        font.pixelSize: Metrics.fontSize(13)
+                        color: Appearance.m3colors.m3onSurface
+                    }
+                    Rectangle {
+                        implicitWidth: doneText.implicitWidth + 20
+                        implicitHeight: 28
+                        radius: 14
+                        color: doneArea.containsMouse ? Appearance.m3colors.m3primary : Appearance.m3colors.m3surfaceContainer
+
+                        StyledText {
+                            id: doneText
+                            anchors.centerIn: parent
+                            animate: false
+                            text: "Done"
+                            font.pixelSize: Metrics.fontSize(13)
+                            color: doneArea.containsMouse ? Appearance.m3colors.m3onPrimary : Appearance.m3colors.m3onSurface
+                        }
+                        MouseArea {
+                            id: doneArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.moving = false
+                        }
+                    }
+                }
             }
 
         }

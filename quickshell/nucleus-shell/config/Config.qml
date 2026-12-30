@@ -186,10 +186,10 @@ Singleton {
                         property bool isAnalog: true
                         property bool rotatePolygonBg: false
                         property int rotationDuration: 18 // lower the faster
-                        property int edgeSpacing: 50
                         property int shape: 1
                         property int xPos: 0
                         property int yPos: 0
+                        property bool rightClickToMove: true
                         property bool animateHands: false
                         property bool secondHand: true // the second hand forces a redraw every second; turn off to save power
                     }
